@@ -93,7 +93,7 @@ A zero or nil value omits the border."
   :group 'fzf-posframe)
 
 (defface fzf-posframe-border
-  '((t (:inherit default :background "gray50")))
+  '((t (:background "gray50")))
   "Face used by the fzf-posframe's border."
   :group 'fzf-posframe)
 
@@ -241,8 +241,8 @@ LEGACY means EXIT-HANDLER only understands successful selections."
                    (kill-buffer buffer)))))))
       ;; Upstream uses a global advice. Scope it to the fzf buffer so that
       ;; exiting another term cannot close the picker or invoke its action.
-      (advice-remove 'term-handle-exit exit-handler)
-      (advice-add 'term-handle-exit :after handler)
+      (advice-remove #'term-handle-exit exit-handler)
+      (advice-add #'term-handle-exit :after handler)
       (set-process-query-on-exit-flag process nil)
       (when (term-in-char-mode)
         (setq-local term-raw-map (copy-keymap term-raw-map))
@@ -250,7 +250,7 @@ LEGACY means EXIT-HANDLER only understands successful selections."
         (use-local-map term-raw-map))
       (add-hook 'kill-buffer-hook
                 (lambda ()
-                  (advice-remove 'term-handle-exit handler)
+                  (advice-remove #'term-handle-exit handler)
                   (when (and (boundp 'fzf--hook) (eq fzf--hook exit-handler))
                     (setq fzf--hook nil))
                   (when (eq fzf-posframe--session buffer)

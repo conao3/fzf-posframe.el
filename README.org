@@ -17,7 +17,7 @@ fzf-posframe provides a clean, centered display for [[https://github.com/junegun
 ** Features
 
 - Display fzf results in a floating posframe
-- Multiple positioning options (frame-center, window-center, point, and more)
+- Built-in placements and custom pixel positioning
 - Customizable dimensions, font, and border styling
 - Seamless integration with existing fzf workflows
 
@@ -61,7 +61,14 @@ Enable the global minor mode to start using fzf-posframe:
 (fzf-posframe-mode 1)
 #+end_src
 
-Once enabled, all fzf commands will automatically display in a posframe.
+In graphical frames that support posframe, fzf commands open a child frame.
+In terminal Emacs or when child frames are unavailable, the ordinary fzf
+interface is unchanged.
+
+Press =Esc= to cancel fzf, or run =M-x fzf-posframe-cleanup= to close the active
+picker without disabling the mode. Closing the child frame also closes its
+fzf terminal. On exit, focus returns to the parent if you were still in the
+picker.
 
 * Customization
 
@@ -80,6 +87,21 @@ Available styles:
 - =window-bottom-left= - Bottom left of window
 - =frame-bottom-left= - Bottom left of frame
 - =frame-bottom-window-center= - Bottom of frame, horizontally centered in window
+
+For custom placement, set =fzf-posframe-position-handler= to a function
+that takes the posframe position plist and returns an =(X . Y)= cons cell in
+pixels relative to the parent frame. This takes precedence over
+=fzf-posframe-style=. For example, place the picker 16 pixels from the
+parent window's upper-left corner:
+
+#+begin_src emacs-lisp
+(setq fzf-posframe-position-handler
+      (lambda (info)
+        (cons (+ (plist-get info :parent-window-left) 16)
+              (+ (plist-get info :parent-window-top) 16))))
+#+end_src
+
+Set it to =nil= to use the selected style again.
 
 ** Dimensions
 
@@ -119,6 +141,16 @@ Install [[https://github.com/conao3/keg.el][keg]] for testing:
 #+begin_src shell
 git clone https://github.com/conao3/keg ~/.keg
 export PATH="$HOME/.keg/bin:$PATH"
+#+end_src
+
+The tests use built-in ERT and run in batch Emacs, without a graphical
+display or the fzf executable. If =fzf.el= and =posframe.el= are already on
+your load path, use the offline build, tests, and documentation lint instead
+of downloading dependencies through Keg. Keep the trailing colon to retain
+Emacs's built-in load path:
+
+#+begin_src shell
+EMACSLOADPATH=/path/to/fzf:/path/to/posframe: make OFFLINE=1 lint test
 #+end_src
 
 ** Workflow

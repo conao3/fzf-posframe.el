@@ -48,6 +48,13 @@
                  (const frame-bottom-window-center))
   :group 'fzf-posframe)
 
+(defcustom fzf-posframe-position-handler nil
+  "Function to position the fzf child frame, or nil to use its style.
+The function receives the posframe position plist and returns a cons
+cell (X . Y) in pixels relative to the parent frame."
+  :type '(choice (const :tag "Use the configured style" nil) function)
+  :group 'fzf-posframe)
+
 (defcustom fzf-posframe-font nil
   "Font for the fzf child frame.
 A nil value inherits the selected frame's font."
@@ -103,6 +110,18 @@ A zero or nil value omits the border."
 (defvar fzf-posframe--session nil
   "Terminal buffer for the active fzf child frame.")
 
+(defvar-local fzf-posframe--frame nil
+  "Child frame associated with this fzf terminal buffer.")
+
+(defvar-local fzf-posframe--parent nil
+  "Parent frame associated with this fzf terminal buffer.")
+
+(defvar fzf-posframe--deleting-frame nil
+  "Frame being deleted externally while its fzf terminal is closed.")
+
+(defvar fzf-posframe--starting nil
+  "Non-nil while calling the underlying fzf entry point.")
+
 (declare-function fzf--start "fzf" (directory action &optional custom-args))
 (declare-function fzf/start "fzf" (&rest args))
 (declare-function fzf/after-term-handle-exit "fzf" (process-name msg))
@@ -116,6 +135,15 @@ A zero or nil value omits the border."
   (let ((color (face-attribute face attribute nil 'default)))
     (and (stringp color) color)))
 
+(defun fzf-posframe--position (handler info border)
+  "Run HANDLER on INFO, adding BORDER pixels to each child dimension."
+  (when (> border 0)
+    (setq info (copy-sequence info))
+    (dolist (key '(:posframe-width :posframe-height))
+      (setq info (plist-put info key (+ (plist-get info key) border)))))
+  (let ((position (funcall handler info)))
+    (cons (max 0 (car position)) (max 0 (cdr position)))))
+
 (defun fzf-posframe--display (buf poshandler)
   "Show BUF using POSHANDLER and return its child frame."
   (when (fzf-posframe-workable-p)
@@ -128,23 +156,19 @@ A zero or nil value omits the border."
        buf
        :font fzf-posframe-font
        :position (point)
-       :poshandler (lambda (info)
-                     ;; With both dimensions fixed, recent posframe computes
-                     ;; the dimensions for its pixelwise path without borders.
-                     (when (and width height
-                                (fboundp 'set-frame-size-and-position-pixelwise)
-                                (fboundp 'posframe--set-frame-size-and-position))
-                       (let* ((frame (plist-get info :posframe))
-                              (border (* 2 (or (frame-parameter
-                                                frame 'internal-border-width)
-                                               0))))
-                         (setq info (copy-sequence info))
-                         (plist-put info :posframe-width
-                                    (+ (plist-get info :posframe-width) border))
-                         (plist-put info :posframe-height
-                                    (+ (plist-get info :posframe-height) border))))
-                     (let ((position (funcall poshandler info)))
-                       (cons (max 0 (car position)) (max 0 (cdr position)))))
+       :poshandler
+       (lambda (info)
+         ;; Recent posframe's fixed-size pixelwise path omits the border
+         ;; from the dimensions it supplies to the position handler.
+         (fzf-posframe--position
+          poshandler info
+          (if (and width height
+                   (fboundp 'set-frame-size-and-position-pixelwise)
+                   (fboundp 'posframe--set-frame-size-and-position))
+              (* 2 (or (frame-parameter (plist-get info :posframe)
+                                        'internal-border-width)
+                       0))
+            0)))
        :background-color (fzf-posframe--face-color 'fzf-posframe :background)
        :foreground-color (fzf-posframe--face-color 'fzf-posframe :foreground)
        :height height
@@ -199,11 +223,15 @@ A zero or nil value omits the border."
                (fzf-posframe--bottom info)))))
 
 (defun fzf-posframe-display (buf)
-  "Display BUF using the placement specified by `fzf-posframe-style'."
-  (let ((function (intern (format "fzf-posframe-display-at-%s"
-                                  fzf-posframe-style))))
-    (funcall (if (fboundp function) function #'fzf-posframe-display-at-point)
-             buf)))
+  "Display BUF using the custom position handler or selected style."
+  (if fzf-posframe-position-handler
+      (fzf-posframe--display buf fzf-posframe-position-handler)
+    (let ((function (intern-soft (format "fzf-posframe-display-at-%s"
+                                         fzf-posframe-style))))
+      (funcall (if (and function (fboundp function))
+                   function
+                 #'fzf-posframe-display-at-point)
+               buf))))
 
 (defun fzf-posframe-workable-p ()
   "Return non-nil if the selected frame supports an fzf child frame."
@@ -211,16 +239,36 @@ A zero or nil value omits the border."
 
 (defun fzf-posframe-window ()
   "Return the window displaying the fzf child frame, or nil."
-  (let ((buffer (or fzf-posframe--session (get-buffer fzf-posframe-buffer))))
-    (when (buffer-live-p buffer)
-      (let ((window (get-buffer-window buffer t)))
-        (when (and window (frame-parent (window-frame window)))
-          window)))))
+  (let ((buffer (if (buffer-live-p fzf-posframe--session)
+                    fzf-posframe--session
+                  (get-buffer fzf-posframe-buffer))))
+    (when buffer
+      (let ((frame (buffer-local-value 'fzf-posframe--frame buffer)))
+        (if (frame-live-p frame)
+            (get-buffer-window buffer frame)
+          ;; Direct calls to the public display functions do not register
+          ;; a session.  Skip ordinary windows showing the same buffer.
+          (catch 'window
+            (dolist (window (get-buffer-window-list buffer nil t))
+              (when (frame-parent (window-frame window))
+                (throw 'window window)))))))))
 
 (defun fzf-posframe-cleanup ()
   "Close the active fzf child frame and its terminal."
+  (interactive)
+  (let ((buffer fzf-posframe--session))
+    (if (buffer-live-p buffer)
+        (kill-buffer buffer)
+      (setq fzf-posframe--session nil))))
+
+(defun fzf-posframe--frame-deleted (frame)
+  "Close the fzf terminal when its child or parent FRAME is deleted."
   (when (buffer-live-p fzf-posframe--session)
-    (kill-buffer fzf-posframe--session)))
+    (with-current-buffer fzf-posframe--session
+      (when (or (eq frame fzf-posframe--frame)
+                (eq frame fzf-posframe--parent))
+        (let ((fzf-posframe--deleting-frame frame))
+          (fzf-posframe-cleanup))))))
 
 (defun fzf-posframe--send-escape ()
   "Send a literal Escape to fzf instead of starting a Meta prefix."
@@ -231,23 +279,21 @@ A zero or nil value omits the border."
   "Tie BUFFER, PROCESS and its child frame to PARENT and EXIT-HANDLER.
 LEGACY means EXIT-HANDLER only understands successful selections."
   (with-current-buffer buffer
-    (let ((handler
-           (lambda (name event)
-             (when (eq (current-buffer) buffer)
-               (unwind-protect
-                   (when (or (not legacy) (zerop (process-exit-status process)))
-                     (funcall exit-handler name event))
-                 (when (buffer-live-p buffer)
-                   (kill-buffer buffer)))))))
-      ;; Upstream uses a global advice. Scope it to the fzf buffer so that
-      ;; exiting another term cannot close the picker or invoke its action.
-      (advice-remove #'term-handle-exit exit-handler)
-      (advice-add #'term-handle-exit :after handler)
-      (set-process-query-on-exit-flag process nil)
-      (when (term-in-char-mode)
-        (setq-local term-raw-map (copy-keymap term-raw-map))
-        (define-key term-raw-map [escape] #'fzf-posframe--send-escape)
-        (use-local-map term-raw-map))
+    (let (handler)
+      (setq handler
+            (lambda (name event)
+              (when (and (eq (current-buffer) buffer)
+                         (equal name (process-name process)))
+                (advice-remove #'term-handle-exit handler)
+                (unwind-protect
+                    (when (and (functionp exit-handler)
+                               (or (not legacy)
+                                   (zerop (process-exit-status process))))
+                      (funcall exit-handler name event))
+                  (when (buffer-live-p buffer)
+                    (kill-buffer buffer))))))
+      (setq fzf-posframe--parent parent)
+      ;; Register cleanup before modifying the terminal or displaying the child.
       (add-hook 'kill-buffer-hook
                 (lambda ()
                   (advice-remove #'term-handle-exit handler)
@@ -255,45 +301,82 @@ LEGACY means EXIT-HANDLER only understands successful selections."
                     (setq fzf--hook nil))
                   (when (eq fzf-posframe--session buffer)
                     (setq fzf-posframe--session nil))
-                  (let ((return-focus
-                         (and (eq (frame-parent) parent)
-                              (eq (window-buffer) buffer))))
-                    (posframe-delete-frame buffer)
-                    (when (and return-focus (frame-live-p parent))
-                      (select-frame-set-input-focus parent))))
-                nil t))))
+                  (unless (and fzf-posframe--deleting-frame
+                               (memq fzf-posframe--deleting-frame
+                                     (list fzf-posframe--frame parent)))
+                    (let* ((child fzf-posframe--frame)
+                           (return-focus (eq (selected-frame) child))
+                           (frame (if (frame-live-p child) child parent)))
+                      ;; Posframe searches on the selected terminal.
+                      (if (frame-live-p frame)
+                          (with-selected-frame frame
+                            (posframe-delete-frame buffer))
+                        (posframe-delete-frame buffer))
+                      (when (and return-focus (frame-live-p parent))
+                        (select-frame-set-input-focus parent)))))
+                nil t)
+      ;; Upstream uses global advice. Scope it to this terminal's exit.
+      (when (functionp exit-handler)
+        (advice-remove #'term-handle-exit exit-handler))
+      (advice-add #'term-handle-exit :after handler)
+      (set-process-query-on-exit-flag process nil)
+      (when (term-in-char-mode)
+        (setq-local term-raw-map (copy-keymap term-raw-map))
+        (define-key term-raw-map [escape] #'fzf-posframe--send-escape)
+        (use-local-map term-raw-map)))))
 
 (defun fzf-posframe--run-start (start args legacy buffer-name)
-  "Invoke START with ARGS without changing the current window layout.
-LEGACY identifies old fzf releases that require linum and may leave
-BUFFER-NAME and their exit advice behind when startup fails."
+  "Invoke START with ARGS, restoring the layout even on failure.
+LEGACY identifies old fzf releases that require linum and a separate
+query line.  On failure clean up only resources created by this call
+for BUFFER-NAME."
   (when legacy
-    (require 'linum nil t))
+    ;; Legacy fzf calls linum-mode directly, even on newer Emacs releases.
+    (let ((inhibit-message t))
+      (require 'linum nil t)))
   (let ((fzf/args (if legacy
                       ;; Recent fzf can print the selected file on the prompt
                       ;; line. Keep it separate for the legacy result parser.
                       (concat fzf/args " --print-query")
                     fzf/args))
+        (original-buffer (get-buffer buffer-name))
+        (original-hook (bound-and-true-p fzf--hook))
+        (legacy-advice (and legacy (advice-member-p #'fzf/after-term-handle-exit
+                                                   #'term-handle-exit)))
         started)
-    (unwind-protect
-        (prog1 (save-window-excursion (apply start args))
-          (setq started t))
-      (when (and legacy (not started))
-        (advice-remove 'term-handle-exit #'fzf/after-term-handle-exit)
-        (let ((buffer (get-buffer buffer-name)))
-          (when buffer
-            (let ((process (get-buffer-process buffer)))
-              (when process (delete-process process)))
-            (kill-buffer buffer)))))))
+    (let ((original-process (and original-buffer
+                                 (get-buffer-process original-buffer)))
+          (fzf-posframe--starting t))
+      (unwind-protect
+          (prog1 (save-window-excursion (apply start args))
+            (setq started t))
+        (unless started
+          (if legacy
+              (unless legacy-advice
+                (advice-remove #'term-handle-exit #'fzf/after-term-handle-exit))
+            (when (and (boundp 'fzf--hook) (not (eq fzf--hook original-hook)))
+              (when (functionp fzf--hook)
+                (advice-remove #'term-handle-exit fzf--hook))
+              (setq fzf--hook original-hook)))
+          (let* ((buffer (get-buffer buffer-name))
+                 (process (and buffer (get-buffer-process buffer))))
+            (when (and process (not (eq process original-process)))
+              (set-process-sentinel process #'ignore)
+              (delete-process process))
+            (when (and buffer (not (eq buffer original-buffer)))
+              (kill-buffer buffer))))))))
 
 (defun fzf-posframe--start (start &rest args)
   "Run fzf with START and ARGS, then show its terminal in a child frame."
-  (if (not (fzf-posframe-workable-p))
+  (if (or fzf-posframe--starting (not (fzf-posframe-workable-p)))
       (apply start args)
     (fzf-posframe-cleanup)
     (let* ((parent (selected-frame))
            (legacy (not (boundp 'fzf/buffer-name)))
            (buffer-name (if legacy fzf-posframe-buffer fzf/buffer-name))
+           (previous-buffer (get-buffer buffer-name))
+           (previous-process (and previous-buffer
+                                  (get-buffer-process previous-buffer)))
            ;; Newer fzf can start without splitting. Old fzf always splits,
            ;; so give it a small temporary window and restore the layout.
            (fzf/maximize t)
@@ -302,19 +385,28 @@ BUFFER-NAME and their exit advice behind when startup fails."
            (result (fzf-posframe--run-start start args legacy buffer-name))
            (buffer (get-buffer buffer-name))
            (process (and buffer (get-buffer-process buffer))))
-      (when process
+      (when (and process (not (eq process previous-process)))
         (setq fzf-posframe--session buffer)
-        (fzf-posframe--prepare-terminal
-         buffer process parent
-         (if legacy #'fzf/after-term-handle-exit fzf--hook)
-         legacy)
         (let (shown)
           (unwind-protect
-              (let ((frame (fzf-posframe-display buffer)))
-                (when (frame-live-p frame)
+              (progn
+                (fzf-posframe--prepare-terminal
+                 buffer process parent
+                 (if legacy #'fzf/after-term-handle-exit
+                   (bound-and-true-p fzf--hook))
+                 legacy)
+                (let ((frame (fzf-posframe-display buffer)))
+                  (unless (frame-live-p frame)
+                    (user-error "Could not display the fzf child frame"))
+                  (with-current-buffer buffer
+                    (setq fzf-posframe--frame frame))
                   (select-frame-set-input-focus frame)
                   (setq shown t)))
-            (unless shown (fzf-posframe-cleanup)))))
+            (unless shown
+              (when (buffer-live-p buffer)
+                (kill-buffer buffer))
+              (when (eq fzf-posframe--session buffer)
+                (setq fzf-posframe--session nil))))))
       result)))
 
 (defvar fzf-posframe-advice-alist
@@ -326,12 +418,14 @@ BUFFER-NAME and their exit advice behind when startup fails."
   "Install advice for the available fzf entry points."
   (pcase-dolist (`(,symbol . ,function) fzf-posframe-advice-alist)
     (when (fboundp symbol)
-      (advice-add symbol :around function))))
+      (advice-add symbol :around function)))
+  (add-hook 'delete-frame-functions #'fzf-posframe--frame-deleted))
 
 (defun fzf-posframe--teardown ()
   "Remove fzf advice and close the active child frame."
   (pcase-dolist (`(,symbol . ,function) fzf-posframe-advice-alist)
     (advice-remove symbol function))
+  (remove-hook 'delete-frame-functions #'fzf-posframe--frame-deleted)
   (fzf-posframe-cleanup))
 
 ;;;###autoload

@@ -1,173 +1,61 @@
-#+author: Naoya Yamashita
-
+#+author: conao3
 #+html: <p align="center"><img src="docs/assets/banner.png" alt="fzf-posframe.el: Display fzf results in a floating posframe window in Emacs" width="880"></p>
 #+html: <p align="center"><strong>Display fzf results in a floating posframe window in Emacs</strong></p>
 #+html: <p align="center"><a href="https://github.com/conao3/fzf-posframe.el/actions/workflows/test.yml"><img src="https://github.com/conao3/fzf-posframe.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/fzf-posframe.el"><img src="https://img.shields.io/static/v1?label=elispore&message=fzf-posframe.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/fzf-posframe.el" alt="License"></a> <a href="fzf-posframe.el"><img src="https://img.shields.io/badge/Emacs-26.1%2B-7F5AB6" alt="Emacs 26.1+"></a> <a href="https://github.com/conao3/fzf-posframe.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/fzf-posframe.el?style=flat" alt="GitHub stars"></a></p>
 #+html: <p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#customization">Customization</a> | <a href="#license">License</a></p>
 #+html: <h1>fzf-posframe.el</h1>
 
-Display fzf in a floating posframe window for Emacs.
-
-* Overview
+Running =fzf= in Emacs normally opens a split window that shifts your current window layout during every search.
+=fzf-posframe.el= displays =fzf= inside a floating =posframe= child frame on GUI frames and falls back to standard =fzf= behavior in terminal frames.
 
 [[https://github.com/conao3/fzf-posframe.el][https://raw.githubusercontent.com/conao3/files/master/blob/fzf-posframe.el/fzf-posframe.gif]]
 
-fzf-posframe provides a clean, centered display for [[https://github.com/junegunn/fzf][fzf]] fuzzy finder results using [[https://github.com/tumashu/posframe][posframe]]. Instead of splitting your window, fzf appears in an elegant floating frame that stays out of your way.
-
-** Features
-
-- Display fzf results in a floating posframe
-- Built-in placements and custom pixel positioning
-- Customizable dimensions, font, and border styling
-- Seamless integration with existing fzf workflows
-
-** Requirements
-
-- Emacs 26.1 or later
-- [[https://github.com/bling/fzf.el][fzf.el]] 0.2 or later
-- [[https://github.com/tumashu/posframe][posframe]] 0.8.5 or later
-- [[https://github.com/junegunn/fzf][fzf]] command-line tool
-
 * Installation
 
-** Using package.el
+Requires Emacs 26.1+, =fzf= 0.2+, and =posframe= 0.8.5+.
+=fzf-posframe= is distributed from GitHub.
+
+Install dependencies from MELPA, then install =fzf-posframe= with =package-vc-install= (Emacs 29+):
 
 #+begin_src emacs-lisp
-(package-install 'fzf-posframe)
+(package-vc-install "https://github.com/conao3/fzf-posframe.el")
 #+end_src
 
-** Using leaf.el
+Or configure with =leaf= using =:vc=:
 
 #+begin_src emacs-lisp
 (leaf fzf-posframe
-  :ensure t
-  :global-minor-mode fzf-posframe-mode)
-#+end_src
-
-** Using use-package
-
-#+begin_src emacs-lisp
-(use-package fzf-posframe
-  :ensure t
+  :vc (:url "https://github.com/conao3/fzf-posframe.el")
+  :after fzf
+  :custom ((fzf-posframe-style . 'frame-center))
   :config
   (fzf-posframe-mode 1))
 #+end_src
 
 * Usage
 
-Enable the global minor mode to start using fzf-posframe:
+Enable the minor mode with =M-x fzf-posframe-mode= or =(fzf-posframe-mode 1)=, then invoke any =fzf= command as usual.
 
-#+begin_src emacs-lisp
-(fzf-posframe-mode 1)
-#+end_src
-
-In graphical frames that support posframe, fzf commands open a child frame.
-In terminal Emacs or when child frames are unavailable, the ordinary fzf
-interface is unchanged.
-
-Press =Esc= to cancel fzf, or run =M-x fzf-posframe-cleanup= to close the active
-picker without disabling the mode. Closing the child frame also closes its
-fzf terminal. On exit, focus returns to the parent if you were still in the
-picker.
+- =ESC=: Cancel the active =fzf= session and close the floating frame.
+- =M-x fzf-posframe-cleanup=: Explicitly close and clean up the floating picker frame.
 
 * Customization
 
-** Display Position
+** Position and size options
 
-Control where the posframe appears with =fzf-posframe-style=:
+- =fzf-posframe-style=: Built-in placement preset. Supported values: =frame-center=, =window-center=, =point=, =window-bottom-left=, =frame-bottom-left=, and =frame-bottom-window-center=.
+- =fzf-posframe-position-handler=: Custom posframe position handler function.
+- =fzf-posframe-font=: Font used inside the floating child frame.
+- =fzf-posframe-width= (default =80=) and =fzf-posframe-height= (default =20=): Default frame dimensions.
+- =fzf-posframe-min-width= (default =30=) and =fzf-posframe-min-height= (default =20=): Minimum frame dimensions.
+- =fzf-posframe-border-width= (default =1=): Width of the child frame border in pixels.
+- =fzf-posframe-parameters=: Extra frame parameters passed to =posframe-show=.
 
-#+begin_src emacs-lisp
-(setq fzf-posframe-style 'frame-center)  ; Default: center of frame
-#+end_src
+** Faces
 
-Available styles:
-- =frame-center= - Center of the frame (default)
-- =window-center= - Center of the current window
-- =point= - Near the cursor position
-- =window-bottom-left= - Bottom left of window
-- =frame-bottom-left= - Bottom left of frame
-- =frame-bottom-window-center= - Bottom of frame, horizontally centered in window
-
-For custom placement, set =fzf-posframe-position-handler= to a function
-that takes the posframe position plist and returns an =(X . Y)= cons cell in
-pixels relative to the parent frame. This takes precedence over
-=fzf-posframe-style=. For example, place the picker 16 pixels from the
-parent window's upper-left corner:
-
-#+begin_src emacs-lisp
-(setq fzf-posframe-position-handler
-      (lambda (info)
-        (cons (+ (plist-get info :parent-window-left) 16)
-              (+ (plist-get info :parent-window-top) 16))))
-#+end_src
-
-Set it to =nil= to use the selected style again.
-
-** Dimensions
-
-#+begin_src emacs-lisp
-(setq fzf-posframe-width 80)       ; Width in characters
-(setq fzf-posframe-height 20)      ; Height in lines
-(setq fzf-posframe-min-width 30)   ; Minimum width
-(setq fzf-posframe-min-height 20)  ; Minimum height
-#+end_src
-
-** Appearance
-
-#+begin_src emacs-lisp
-(setq fzf-posframe-font "Monospace-12")  ; Custom font
-(setq fzf-posframe-border-width 1)        ; Border width (0 for no border)
-#+end_src
-
-Customize faces for colors:
-
-#+begin_src emacs-lisp
-(set-face-attribute 'fzf-posframe nil
-                    :background "#282a36"
-                    :foreground "#f8f8f2")
-
-(set-face-attribute 'fzf-posframe-border nil
-                    :background "#6272a4")
-#+end_src
-
-* Contributing
-
-Contributions are welcome. Please feel free to submit issues and pull requests on [[https://github.com/conao3/fzf-posframe.el][GitHub]].
-
-** Development Setup
-
-Install [[https://github.com/conao3/keg.el][keg]] for testing:
-
-#+begin_src shell
-git clone https://github.com/conao3/keg ~/.keg
-export PATH="$HOME/.keg/bin:$PATH"
-#+end_src
-
-The tests use built-in ERT and run in batch Emacs, without a graphical
-display or the fzf executable. If =fzf.el= and =posframe.el= are already on
-your load path, use the offline build, tests, and documentation lint instead
-of downloading dependencies through Keg. Keep the trailing colon to retain
-Emacs's built-in load path:
-
-#+begin_src shell
-EMACSLOADPATH=/path/to/fzf:/path/to/posframe: make OFFLINE=1 lint test
-#+end_src
-
-** Workflow
-
-#+begin_src shell
-git checkout -b your-feature-branch
-# Make your changes
-make test
-git commit -am "Add your feature"
-git push origin your-feature-branch
-# Open a pull request
-#+end_src
+- =fzf-posframe=: Default background and foreground face for the child frame.
+- =fzf-posframe-border=: Face controlling the child frame border color.
 
 * License
 
-GPL-3.0. See [[https://github.com/conao3/fzf-posframe.el/blob/master/LICENSE][LICENSE]] for details.
-
-* Author
-
-Naoya Yamashita ([[https://github.com/conao3][conao3]])
+Licensed under the GNU General Public License v3.0. See [[file:LICENSE][LICENSE]] for details.
